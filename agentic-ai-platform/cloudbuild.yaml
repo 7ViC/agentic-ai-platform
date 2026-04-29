@@ -1,0 +1,72 @@
+# ============================================================
+# Google Cloud Build — CI/CD Pipeline (Source Deploy)
+#
+# No Docker required. Uses Cloud Run's built-in Buildpacks
+# to build and deploy directly from source code.
+#
+# Trigger: Push to main branch
+#
+# Setup:
+#   gcloud builds submit --config=cloudbuild.yaml \
+#     --substitutions=_REGION=us-central1,_SERVICE_NAME=agentic-ai-platform
+# ============================================================
+
+steps:
+  # ── Step 1: Install dependencies and run tests ────────────
+  - name: "python:3.12-slim"
+    id: "test"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        pip install --no-cache-dir -r requirements.txt
+        python -m pytest tests/ -v --tb=short --no-header
+    waitFor: ["-"]
+
+  # ── Step 2: Deploy to Cloud Run from source ───────────────
+  #
+  # This single command does everything:
+  #   1. Detects Python via Buildpacks
+  #   2. Builds a container image automatically
+  #   3. Pushes it to Artifact Registry
+  #   4. Deploys to Cloud Run
+  #
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    id: "deploy"
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "${_SERVICE_NAME}"
+      - "--source"
+      - "."
+      - "--region"
+      - "${_REGION}"
+      - "--platform"
+      - "managed"
+      - "--allow-unauthenticated"
+      - "--port"
+      - "8080"
+      - "--cpu"
+      - "2"
+      - "--memory"
+      - "1Gi"
+      - "--min-instances"
+      - "0"
+      - "--max-instances"
+      - "10"
+      - "--set-env-vars"
+      - "APP_ENV=production"
+      - "--timeout"
+      - "300"
+    waitFor: ["test"]
+
+substitutions:
+  _REGION: "us-central1"
+  _SERVICE_NAME: "agentic-ai-platform"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: "E2_HIGHCPU_8"
+
+timeout: "1200s"

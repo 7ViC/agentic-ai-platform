@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentic AI Platform — Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #f8fafc; color: #1e293b; font-family: 'DM Sans', sans-serif; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.5; } }
+    ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #f1f5f9; } ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    ::selection { background: rgba(6,182,212,0.2); }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+const API = window.location.origin;
+const T = {
+  bg:"#f8fafc", surface:"#ffffff", surfaceHover:"#f1f5f9", border:"#e2e8f0", borderLight:"#cbd5e1",
+  accent:"#0891b2", accentDim:"#06b6d4", accentGlow:"rgba(8,145,178,0.08)",
+  success:"#059669", warning:"#d97706", danger:"#dc2626", critical:"#b91c1c",
+  text:"#1e293b", textDim:"#475569", textMuted:"#94a3b8", white:"#ffffff",
+  mono:"'JetBrains Mono','Fira Code',monospace", sans:"'DM Sans','Segoe UI',sans-serif",
+};
+const priorityColors = { critical:T.critical, high:T.danger, medium:T.warning, low:T.success };
+const statusColors = { open:T.accent, in_progress:T.warning, resolved:T.success, closed:T.textMuted, pending:T.warning, approved:T.success, rejected:T.danger, completed:T.success, failed:T.danger, running:T.accent, accepted:T.accentDim };
+
+const Badge = ({label,color}) => (
+  <span style={{display:"inline-block",padding:"2px 10px",borderRadius:999,fontSize:11,fontWeight:600,fontFamily:T.mono,letterSpacing:"0.5px",textTransform:"uppercase",background:`${color}18`,color,border:`1px solid ${color}40`}}>{label}</span>
+);
+const Btn = ({children,onClick,variant="primary",small,disabled,style:s}) => {
+  const base = {padding:small?"6px 14px":"10px 20px",borderRadius:8,border:"none",cursor:disabled?"not-allowed":"pointer",fontFamily:T.sans,fontWeight:600,fontSize:small?12:13,transition:"all 0.2s",opacity:disabled?0.5:1};
+  const styles = {primary:{...base,background:T.accent,color:T.bg},ghost:{...base,background:"transparent",color:T.textDim,border:`1px solid ${T.border}`},danger:{...base,background:`${T.danger}20`,color:T.danger,border:`1px solid ${T.danger}40`}};
+  return <button onClick={onClick} disabled={disabled} style={{...styles[variant],...s}}>{children}</button>;
+};
+const Card = ({children,style:s}) => (<div style={{background:T.surface,border:`1px solid ${T.border}`,borderRadius:12,padding:20,boxShadow:"0 1px 3px rgba(0,0,0,0.04)",...s}}>{children}</div>);
+const Input = ({value,onChange,placeholder,textarea,style:s}) => {
+  const base = {width:"100%",padding:"10px 14px",borderRadius:8,border:`1px solid ${T.border}`,background:T.surface,color:T.text,fontFamily:T.sans,fontSize:13,outline:"none",boxSizing:"border-box",resize:textarea?"vertical":"none",...s};
+  return textarea ? <textarea value={value} onChange={onChange} placeholder={placeholder} rows={3} style={base}/> : <input value={value} onChange={onChange} placeholder={placeholder} style={base}/>;
+};
+const Select = ({value,onChange,options}) => (<select value={value} onChange={onChange} style={{padding:"8px 12px",borderRadius:8,border:`1px solid ${T.border}`,background:T.surface,color:T.text,fontFamily:T.sans,fontSize:13,outline:"none"}}>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>);
+const Empty = ({msg}) => (<div style={{padding:40,textAlign:"center",color:T.textMuted,fontSize:13}}>{msg}</div>);
+const Spinner = () => (<div style={{display:"flex",alignItems:"center",gap:10,color:T.accent,fontSize:13}}><div style={{width:16,height:16,border:`2px solid ${T.border}`,borderTopColor:T.accent,borderRadius:"50%",animation:"spin 0.8s linear infinite"}}/>Processing...</div>);
+const timeAgo = (ts) => { if(!ts) return ""; const s=Math.floor((Date.now()-new Date(ts).getTime())/1000); if(s<60) return "just now"; if(s<3600) return `${Math.floor(s/60)}m ago`; if(s<86400) return `${Math.floor(s/3600)}h ago`; return `${Math.floor(s/86400)}d ago`; };
+
+const api = {
+  get: (p) => fetch(`${API}${p}`).then(r=>r.json()).catch(()=>null),
+  post: (p,b) => fetch(`${API}${p}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json()).catch(()=>null),
+  patch: (p,b) => fetch(`${API}${p}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json()),
+  del: (p) => fetch(`${API}${p}`,{method:"DELETE"}),
+};
+
+// ── Command Center ──────────────────────────────────────
+function CommandCenter({agents}) {
+  const [instruction, setInstruction] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+  const [mode, setMode] = useState("sync");
+
+  const submit = async () => {
+    if (!instruction.trim()) return;
+    setLoading(true); setResult(null);
+    const data = await api.post(mode==="sync"?"/api/v1/tasks/sync":"/api/v1/tasks", {instruction,context:{}});
+    setResult(data); setLoading(false);
+  };
+
+  return (
+    <div>
+      <h2 style={{fontSize:22,fontWeight:700,marginBottom:4,letterSpacing:"-0.5px"}}>Command Center</h2>
+      <p style={{color:T.textMuted,fontSize:13,marginBottom:24}}>Submit natural language instructions to the AI orchestrator</p>
+      <Card style={{marginBottom:20}}>
+        <div style={{marginBottom:12,display:"flex",gap:8}}>
+          <Btn small variant={mode==="sync"?"primary":"ghost"} onClick={()=>setMode("sync")}>Sync (wait)</Btn>
+          <Btn small variant={mode==="async"?"primary":"ghost"} onClick={()=>setMode("async")}>Async (background)</Btn>
+        </div>
+        <Input textarea value={instruction} onChange={e=>setInstruction(e.target.value)} placeholder="e.g. Resolve the production database timeout issue and notify the SRE team..." />
+        <div style={{marginTop:12,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <span style={{fontSize:11,color:T.textMuted,fontFamily:T.mono}}>{instruction.length} chars • {mode} mode</span>
+          <Btn onClick={submit} disabled={loading||!instruction.trim()}>{loading?"Processing...":"Submit Task ⚡"}</Btn>
+        </div>
+      </Card>
+      {loading && <Card><Spinner/></Card>}
+      {result && (
+        <Card style={{animation:"fadeIn 0.4s ease"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <span style={{fontSize:18}}>{result.status==="completed"?"✅":result.status==="accepted"?"📤":"❌"}</span>
+              <Badge label={result.status} color={statusColors[result.status]||T.textMuted}/>
+            </div>
+            {result.execution_time_ms && <span style={{fontSize:11,fontFamily:T.mono,color:T.textMuted}}>{(result.execution_time_ms/1000).toFixed(1)}s</span>}
+          </div>
+          {result.task_id && <div style={{fontSize:11,fontFamily:T.mono,color:T.textMuted,marginBottom:12}}>ID: {result.task_id}</div>}
+          {result.synthesis && <div style={{background:T.bg,borderRadius:8,padding:16,fontSize:13,lineHeight:1.7,whiteSpace:"pre-wrap",border:`1px solid ${T.border}`}}>{result.synthesis}</div>}
+          {result.agents_used && <div style={{marginTop:12,display:"flex",gap:6}}>{result.agents_used.map(a=><Badge key={a} label={a} color={T.accent}/>)}</div>}
+          {result.message && !result.synthesis && <div style={{fontSize:13,color:T.textDim}}>{result.message}</div>}
+          {result.error && <div style={{background:`${T.danger}10`,border:`1px solid ${T.danger}30`,borderRadius:8,padding:12,fontSize:12,color:T.danger,fontFamily:T.mono,marginTop:8}}>{result.error}</div>}
+        </Card>
+      )}
+      <div style={{marginTop:20}}>
+        <div style={{fontSize:12,color:T.textMuted,marginBottom:10,fontFamily:T.mono,textTransform:"uppercase",letterSpacing:"0.5px"}}>Quick Commands</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+          {["Search knowledge base for VPN troubleshooting","Find all critical open tickets and summarize","Check approval status for pending software purchases","Run diagnostics on the API gateway"].map(cmd=>(
+            <button key={cmd} onClick={()=>setInstruction(cmd)} style={{padding:"8px 14px",borderRadius:20,border:`1px solid ${T.border}`,background:"transparent",color:T.textDim,fontSize:12,cursor:"pointer",fontFamily:T.sans}}>{cmd}</button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Ticket Panel ────────────────────────────────────────
+function TicketPanel() {
+  const [tickets,setTickets]=useState([]);
+  const [showCreate,setShowCreate]=useState(false);
+  const [form,setForm]=useState({title:"",description:"",priority:"medium",category:""});
+  const [resolving,setResolving]=useState(null);
+  const [resolution,setResolution]=useState(null);
+  const load=useCallback(()=>api.get("/api/v1/tickets").then(d=>d&&setTickets(d)),[]);
+  useEffect(()=>{load();},[load]);
+  const create=async()=>{await api.post("/api/v1/tickets",form);setForm({title:"",description:"",priority:"medium",category:""});setShowCreate(false);load();};
+  const resolve=async(id)=>{setResolving(id);setResolution(null);const r=await api.post(`/api/v1/tickets/${id}/resolve`);setResolution(r);setResolving(null);};
+
+  return (
+    <div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+        <div><h2 style={{fontSize:22,fontWeight:700}}>Tickets</h2><p style={{color:T.textMuted,fontSize:13}}>{tickets.length} total</p></div>
+        <Btn onClick={()=>setShowCreate(!showCreate)}>{showCreate?"Cancel":"+ New Ticket"}</Btn>
+      </div>
+      {showCreate && (
+        <Card style={{marginBottom:20,animation:"fadeIn 0.3s ease"}}>
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            <Input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="Ticket title" />
+            <Input textarea value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="Describe the issue..." />
+            <div style={{display:"flex",gap:10}}>
+              <Select value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})} options={[{value:"low",label:"Low"},{value:"medium",label:"Medium"},{value:"high",label:"High"},{value:"critical",label:"Critical"}]} />
+              <Input value={form.category} onChange={e=>setForm({...form,category:e.target.value})} placeholder="Category" style={{flex:1}} />
+              <Btn onClick={create} disabled={!form.title||!form.description}>Create</Btn>
+            </div>
+          </div>
+        </Card>
+      )}
+      {tickets.length===0 ? <Empty msg="No tickets yet. Create one to get started."/> : (
+        <div style={{display:"flex",flexDirection:"column",gap:8}}>
+          {tickets.map(t=>(
+            <Card key={t.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:16}}>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+                  <span style={{fontWeight:600,fontSize:14}}>{t.title}</span>
+                  <Badge label={t.status} color={statusColors[t.status]||T.textMuted}/>
+                  <Badge label={t.priority} color={priorityColors[t.priority]||T.textMuted}/>
+                </div>
+                <div style={{fontSize:12,color:T.textMuted,display:"flex",gap:12}}>
+                  <span style={{fontFamily:T.mono,fontSize:10}}>{t.id?.slice(0,8)}</span>
+                  {t.category&&<span>{t.category}</span>}
+                  <span>{timeAgo(t.created_at)}</span>
+                </div>
+              </div>
+              <Btn small variant="ghost" onClick={()=>resolve(t.id)} disabled={resolving===t.id}>{resolving===t.id?"Resolving...":"🤖 AI Resolve"}</Btn>
+            </Card>
+          ))}
+        </div>
+      )}
+      {resolution && (
+        <Card style={{marginTop:16,animation:"fadeIn 0.4s ease"}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}><span style={{fontSize:16}}>🤖</span><span style={{fontWeight:600}}>AI Resolution</span><Badge label={resolution.status} color={statusColors[resolution.status]||T.textMuted}/></div>
+          {resolution.synthesis && <div style={{background:T.bg,borderRadius:8,padding:14,fontSize:13,lineHeight:1.7,whiteSpace:"pre-wrap",border:`1px solid ${T.border}`}}>{resolution.synthesis}</div>}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// ── Approval Panel ──────────────────────────────────────
+function ApprovalPanel() {
+  const [approvals,setApprovals]=useState([]);
+  const [showCreate,setShowCreate]=useState(false);
+  const [form,setForm]=useState({request_type:"",title:"",description:"",requester:""});
+  const load=useCallback(()=>api.get("/api/v1/approvals/pending").then(d=>d&&setApprovals(d)),[]);
+  useEffect(()=>{load();},[load]);
+  const create=async()=>{await api.post("/api/v1/approvals",form);setForm({request_type:"",title:"",description:"",requester:""});setShowCreate(false);load();};
+  const decide=async(id,status)=>{await api.post(`/api/v1/approvals/${id}/decide`,{status,approver:"dashboard-user",decision_reason:`${status} via dashboard`});load();};
+
+  return (
+    <div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+        <div><h2 style={{fontSize:22,fontWeight:700}}>Approvals</h2><p style={{color:T.textMuted,fontSize:13}}>{approvals.length} pending</p></div>
+        <Btn onClick={()=>setShowCreate(!showCreate)}>{showCreate?"Cancel":"+ New Request"}</Btn>
+      </div>
+      {showCreate && (
+        <Card style={{marginBottom:20,animation:"fadeIn 0.3s ease"}}>
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            <div style={{display:"flex",gap:10}}>
+              <Input value={form.request_type} onChange={e=>setForm({...form,request_type:e.target.value})} placeholder="Type (e.g. software_purchase)" style={{flex:1}} />
+              <Input value={form.requester} onChange={e=>setForm({...form,requester:e.target.value})} placeholder="Requester email" style={{flex:1}} />
+            </div>
+            <Input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="Request title" />
+            <Input textarea value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="Description..." />
+            <Btn onClick={create} disabled={!form.title||!form.requester} style={{alignSelf:"flex-end"}}>Submit Request</Btn>
+          </div>
+        </Card>
+      )}
+      {approvals.length===0 ? <Empty msg="No pending approvals."/> : (
+        <div style={{display:"flex",flexDirection:"column",gap:8}}>
+          {approvals.map(a=>(
+            <Card key={a.id} style={{padding:16}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                <div>
+                  <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+                    <span style={{fontWeight:600,fontSize:14}}>{a.title}</span>
+                    <Badge label={a.status} color={statusColors[a.status]||T.textMuted}/>
+                    {a.request_type&&<Badge label={a.request_type} color={T.textMuted}/>}
+                  </div>
+                  <div style={{fontSize:12,color:T.textMuted}}>From: {a.requester} {a.description&&`• ${a.description}`}</div>
+                </div>
+                {a.status==="pending" && (
+                  <div style={{display:"flex",gap:6}}>
+                    <Btn small onClick={()=>decide(a.id,"approved")} style={{background:`${T.success}20`,color:T.success,border:`1px solid ${T.success}40`}}>Approve</Btn>
+                    <Btn small variant="danger" onClick={()=>decide(a.id,"rejected")}>Reject</Btn>
+                  </div>
+                )}
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Knowledge Panel ─────────────────────────────────────
+function KnowledgePanel() {
+  const [articles,setArticles]=useState([]);
+  const [searchQuery,setSearchQuery]=useState("");
+  const [searchResults,setSearchResults]=useState(null);
+  const [showCreate,setShowCreate]=useState(false);
+  const [form,setForm]=useState({title:"",content:"",category:"",tags:""});
+  const load=useCallback(()=>api.get("/api/v1/knowledge").then(d=>d&&setArticles(d)),[]);
+  useEffect(()=>{load();},[load]);
+  const search=async()=>{if(!searchQuery.trim()) return; const r=await api.post("/api/v1/knowledge/search",{query:searchQuery,top_k:10}); setSearchResults(r);};
+  const create=async()=>{const tags=form.tags?form.tags.split(",").map(t=>t.trim()):[];await api.post("/api/v1/knowledge",{...form,tags});setForm({title:"",content:"",category:"",tags:""});setShowCreate(false);load();};
+  const displayed = searchResults||articles;
+
+  return (
+    <div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+        <div><h2 style={{fontSize:22,fontWeight:700}}>Knowledge Base</h2><p style={{color:T.textMuted,fontSize:13}}>{articles.length} articles</p></div>
+        <Btn onClick={()=>setShowCreate(!showCreate)}>{showCreate?"Cancel":"+ New Article"}</Btn>
+      </div>
+      <Card style={{marginBottom:20}}>
+        <div style={{display:"flex",gap:10}}>
+          <Input value={searchQuery} onChange={e=>setSearchQuery(e.target.value)} placeholder="Search articles..." style={{flex:1}} />
+          <Btn onClick={search} disabled={!searchQuery.trim()}>Search</Btn>
+          {searchResults&&<Btn variant="ghost" onClick={()=>setSearchResults(null)}>Clear</Btn>}
+        </div>
+      </Card>
+      {showCreate && (
+        <Card style={{marginBottom:20,animation:"fadeIn 0.3s ease"}}>
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            <Input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="Article title" />
+            <Input textarea value={form.content} onChange={e=>setForm({...form,content:e.target.value})} placeholder="Content..." />
+            <div style={{display:"flex",gap:10}}>
+              <Input value={form.category} onChange={e=>setForm({...form,category:e.target.value})} placeholder="Category" style={{flex:1}} />
+              <Input value={form.tags} onChange={e=>setForm({...form,tags:e.target.value})} placeholder="Tags (comma separated)" style={{flex:1}} />
+              <Btn onClick={create} disabled={!form.title||!form.content}>Create</Btn>
+            </div>
+          </div>
+        </Card>
+      )}
+      {displayed.length===0 ? <Empty msg={searchResults?"No articles found.":"No articles yet."}/> : (
+        <div style={{display:"flex",flexDirection:"column",gap:8}}>
+          {displayed.map(a=>(
+            <Card key={a.id} style={{padding:16}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                <div style={{flex:1}}>
+                  <div style={{fontWeight:600,fontSize:14,marginBottom:4}}>{a.title}</div>
+                  <div style={{fontSize:12,color:T.textDim,lineHeight:1.5,maxHeight:42,overflow:"hidden"}}>{a.content}</div>
+                  <div style={{display:"flex",gap:6,marginTop:8}}>
+                    {a.category&&<Badge label={a.category} color={T.accent}/>}
+                    {(typeof a.tags==="string"?JSON.parse(a.tags||"[]"):a.tags||[]).map(t=><Badge key={t} label={t} color={T.textMuted}/>)}
+                  </div>
+                </div>
+                <div style={{fontSize:11,fontFamily:T.mono,color:T.textMuted}}>{a.view_count||0} views</div>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Agent Panel ─────────────────────────────────────────
+function AgentPanel({agents}) {
+  const icons = {TicketAgent:"🎫",DataRetrievalAgent:"📊",ApprovalAgent:"✅",KnowledgeAgent:"📚"};
+  return (
+    <div>
+      <h2 style={{fontSize:22,fontWeight:700,marginBottom:4}}>AI Agents</h2>
+      <p style={{color:T.textMuted,fontSize:13,marginBottom:24}}>{agents.length} autonomous agents</p>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        {agents.map(a=>(
+          <Card key={a.name} style={{padding:20}}>
+            <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+              <div style={{width:40,height:40,borderRadius:10,background:T.accentGlow,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}}>{icons[a.name]||"🤖"}</div>
+              <div><div style={{fontWeight:600,fontSize:14}}>{a.name}</div><div style={{fontSize:11,color:T.textMuted}}>{a.description}</div></div>
+            </div>
+            <div style={{fontSize:12,color:T.textMuted,marginBottom:10,fontFamily:T.mono,textTransform:"uppercase",letterSpacing:"0.5px"}}>Capabilities</div>
+            <div style={{display:"flex",flexDirection:"column",gap:4}}>
+              {a.capabilities?.map((c,i)=>(<div key={i} style={{fontSize:12,color:T.textDim}}><span style={{color:T.accent}}>›</span> {c}</div>))}
+            </div>
+            <div style={{marginTop:12,paddingTop:10,borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <span style={{fontSize:11,fontFamily:T.mono,color:T.textMuted}}>{a.tasks_completed} tasks</span>
+              <Badge label="online" color={T.success}/>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Live Feed ───────────────────────────────────────────
+function LiveFeed({messages}) {
+  return (
+    <div>
+      <h2 style={{fontSize:22,fontWeight:700,marginBottom:4}}>Live Feed</h2>
+      <p style={{color:T.textMuted,fontSize:13,marginBottom:24}}>Real-time WebSocket events</p>
+      {messages.length===0 ? (
+        <Card><div style={{textAlign:"center",padding:40}}><div style={{fontSize:36,marginBottom:12}}>📡</div><div style={{color:T.textMuted,fontSize:13}}>Listening for events...</div><div style={{color:T.textMuted,fontSize:11}}>Submit a task to see live updates</div></div></Card>
+      ) : (
+        <div style={{display:"flex",flexDirection:"column",gap:6}}>
+          {messages.map((m,i)=>(
+            <Card key={i} style={{padding:12,animation:i===0?"fadeIn 0.3s ease":"none"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+                <Badge label={m.event||"event"} color={T.accent}/>{m.agent&&<span style={{fontSize:12,color:T.textDim}}>{m.agent}</span>}
+                <span style={{fontSize:10,fontFamily:T.mono,color:T.textMuted}}>{m.timestamp}</span>
+              </div>
+              <pre style={{fontSize:11,fontFamily:T.mono,color:T.textDim,background:T.bg,padding:10,borderRadius:6,overflow:"auto",maxHeight:120,border:`1px solid ${T.border}`}}>{JSON.stringify(m.data||m,null,2)}</pre>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Main Dashboard ──────────────────────────────────────
+function Dashboard() {
+  const [tab,setTab]=useState("command");
+  const [health,setHealth]=useState(null);
+  const [agents,setAgents]=useState([]);
+  const [wsStatus,setWsStatus]=useState("disconnected");
+  const [wsMessages,setWsMessages]=useState([]);
+  const wsRef=useRef(null);
+
+  useEffect(()=>{
+    api.get("/health").then(setHealth);
+    api.get("/api/v1/tasks/agents").then(d=>d&&setAgents(d));
+  },[]);
+
+  useEffect(()=>{
+    const wsUrl = `${window.location.protocol==="https:"?"wss:":"ws:"}//${window.location.host}/ws`;
+    const connect=()=>{
+      try{
+        const ws=new WebSocket(wsUrl);
+        ws.onopen=()=>{setWsStatus("connected");ws.send(JSON.stringify({type:"ping"}));};
+        ws.onmessage=(e)=>{const d=JSON.parse(e.data);if(d.type!=="pong") setWsMessages(p=>[d,...p].slice(0,50));};
+        ws.onclose=()=>{setWsStatus("disconnected");setTimeout(connect,3000);};
+        ws.onerror=()=>setWsStatus("error");
+        wsRef.current=ws;
+      }catch{setWsStatus("error");}
+    };
+    connect();
+    return ()=>wsRef.current?.close();
+  },[]);
+
+  const tabs=[
+    {id:"command",label:"Command Center",icon:"⚡"},
+    {id:"tickets",label:"Tickets",icon:"🎫"},
+    {id:"approvals",label:"Approvals",icon:"✅"},
+    {id:"knowledge",label:"Knowledge",icon:"📚"},
+    {id:"agents",label:"Agents",icon:"🤖"},
+    {id:"live",label:"Live Feed",icon:"📡"},
+  ];
+
+  return (
+    <div style={{minHeight:"100vh",background:T.bg,color:T.text,fontFamily:T.sans}}>
+      <header style={{borderBottom:`1px solid ${T.border}`,padding:"14px 28px",display:"flex",justifyContent:"space-between",alignItems:"center",background:`${T.surface}ee`,backdropFilter:"blur(12px)",position:"sticky",top:0,zIndex:100}}>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <div style={{width:32,height:32,borderRadius:8,background:`linear-gradient(135deg,${T.accent},#7c3aed)`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,color:"#fff"}}>⚙</div>
+          <div>
+            <div style={{fontSize:15,fontWeight:700}}>Agentic AI Platform</div>
+            <div style={{fontSize:10,color:T.textMuted,fontFamily:T.mono}}>ENTERPRISE OPS • GEMINI + BIGQUERY</div>
+          </div>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:16}}>
+          <div style={{display:"flex",alignItems:"center",gap:6,fontSize:11,fontFamily:T.mono}}>
+            <div style={{width:7,height:7,borderRadius:"50%",background:wsStatus==="connected"?T.success:T.danger,animation:wsStatus==="connected"?"pulse 2s infinite":"none"}}/>
+            <span style={{color:T.textMuted}}>WS {wsStatus}</span>
+          </div>
+          {health&&<div style={{fontSize:11,fontFamily:T.mono,color:T.textMuted}}>{health.llm_model} • {health.tools_registered} tools</div>}
+        </div>
+      </header>
+      <div style={{display:"flex"}}>
+        <nav style={{width:200,borderRight:`1px solid ${T.border}`,minHeight:"calc(100vh - 53px)",padding:"16px 8px",flexShrink:0}}>
+          {tabs.map(t=>(
+            <button key={t.id} onClick={()=>setTab(t.id)} style={{width:"100%",padding:"10px 14px",borderRadius:8,border:"none",background:tab===t.id?T.accentGlow:"transparent",color:tab===t.id?T.accent:T.textDim,fontFamily:T.sans,fontSize:13,fontWeight:tab===t.id?600:400,cursor:"pointer",textAlign:"left",marginBottom:2,display:"flex",alignItems:"center",gap:10,borderLeft:tab===t.id?`2px solid ${T.accent}`:"2px solid transparent"}}>
+              <span style={{fontSize:15}}>{t.icon}</span>{t.label}
+            </button>
+          ))}
+          {health&&(
+            <div style={{marginTop:24,padding:14,borderRadius:8,border:`1px solid ${T.border}`,fontSize:11}}>
+              <div style={{color:T.textMuted,marginBottom:8,fontFamily:T.mono,textTransform:"uppercase",letterSpacing:"0.5px"}}>System</div>
+              <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                <div style={{display:"flex",justifyContent:"space-between"}}><span style={{color:T.textMuted}}>Status</span><Badge label={health.status} color={T.success}/></div>
+                <div style={{display:"flex",justifyContent:"space-between"}}><span style={{color:T.textMuted}}>Agents</span><span style={{fontFamily:T.mono}}>{health.agents_available}</span></div>
+                <div style={{display:"flex",justifyContent:"space-between"}}><span style={{color:T.textMuted}}>Store</span><span style={{fontFamily:T.mono,fontSize:10}}>{health.data_store}</span></div>
+              </div>
+            </div>
+          )}
+        </nav>
+        <main style={{flex:1,padding:28,maxWidth:1100,animation:"fadeIn 0.3s ease"}}>
+          {tab==="command"&&<CommandCenter agents={agents}/>}
+          {tab==="tickets"&&<TicketPanel/>}
+          {tab==="approvals"&&<ApprovalPanel/>}
+          {tab==="knowledge"&&<KnowledgePanel/>}
+          {tab==="agents"&&<AgentPanel agents={agents}/>}
+          {tab==="live"&&<LiveFeed messages={wsMessages}/>}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<Dashboard/>);
+</script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+# Exclude dev/test files from Cloud Run source uploads
+.git
+.gitignore
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+*.db
+*.sqlite3
+tests/
+scripts/
+terraform/
+docs/
+*.md
+!requirements.txt
+.mypy_cache/
+.ruff_cache/

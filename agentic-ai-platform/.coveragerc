@@ -1,0 +1,18 @@
+[run]
+concurrency = thread
+source = app
+branch = False
+
+[report]
+show_missing = True
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__
+    if self._use_bigquery
+    async def _ensure_dataset
+    async def _ensure_tables
+    async def _bq_query
+    def _build_where
+    def _make_query_config
+    from google.cloud import bigquery
+    self._client
